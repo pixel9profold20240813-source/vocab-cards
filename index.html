@@ -493,8 +493,10 @@ function openSheet(title,build){
   const back=h('div',{class:'sheet-back'}), sh=h('div',{class:'sheet',role:'dialog','aria-modal':'true','aria-label':title,tabindex:'-1'});
   let closed=false;
   const onKey=e=>{ if(e.key==='Escape'){ e.stopPropagation(); close(); } };
-  function close(){
+  function close(viaPop){
     if(closed) return; closed=true;
+    const si=SHEETS.indexOf(close); if(si>=0) SHEETS.splice(si,1);
+    if(viaPop!==true){ navSkip=true; setTimeout(()=>{ navSkip=false; },500); try{ history.back(); }catch(e){ navSkip=false; } }
     document.removeEventListener('keydown',onKey,true);
     back.classList.remove('on'); setTimeout(()=>back.remove(),reduceMotion()?0:360);
     if(sh.onclose) sh.onclose();
@@ -507,6 +509,7 @@ function openSheet(title,build){
   back.addEventListener('pointerdown',e=>{ if(e.target===back) close(); });
   document.addEventListener('keydown',onKey,true);
   document.body.append(back);
+  SHEETS.push(close); try{ history.pushState(Object.assign({},history.state,{sheet:1}),''); }catch(e){}
   requestAnimationFrame(()=>requestAnimationFrame(()=>{ back.classList.add('on'); const f=sh.querySelector('[data-af]'); (f||sh).focus({preventScroll:true}); }));
   return {close,el:sh};
 }
@@ -964,7 +967,7 @@ function renderLibrary(){
   }
   paintTools();
   root.append(h('div',{class:'page'},
-    h('div',{class:'topnav'},h('button',{class:'iconbtn','aria-label':'返回',onclick:()=>go('home')},ic('back')),h('h1',{text:'單字庫'}),isAdmin()?h('span',{class:'badge',text:'管理員'}):null),
+    h('div',{class:'topnav'},h('button',{class:'iconbtn','aria-label':'返回',onclick:()=>navBack('home')},ic('back')),h('h1',{text:'單字庫'}),isAdmin()?h('span',{class:'badge',text:'管理員'}):null),
     h('p',{class:'sub',text:FB.user()?'選一個單元，加入後會複製到你的帳號，進度各自獨立。':'未登入時，加入的單元只會存在這個瀏覽器；登入 Google 後才會同步到帳號。'}),
     adminHost,toolsHost,listHost));
   refresh();
@@ -1145,7 +1148,43 @@ const AI_PROMPT=`請把我提供的課本（或文件）內容整理成單字表
 /* ---------- navigation ---------- */
 const app=()=>document.getElementById('app');
 function clear(){ const a=app(); a.textContent=''; window.scrollTo(0,0); return a; }
-function go(view,id){ if(view!==state.view){ state.editing=false; LIB.editing=false; LIB.sel.clear(); } state.view=view; if(id!==undefined) state.unitId=id; state.anim=true; render(); }
+/* ---------- history: make the Android back gesture / back button step back inside the app ---------- */
+const NAV=[], SHEETS=[]; let navSkip=false;
+function histSync(replace){
+  const cur={view:state.view,unitId:state.unitId};
+  if(replace&&NAV.length) NAV[NAV.length-1]=cur; else NAV.push(cur);
+  const st={app:1,d:NAV.length-1,view:cur.view,unitId:cur.unitId};
+  try{ if(replace) history.replaceState(st,''); else history.pushState(st,''); }catch(e){}
+}
+function go(view,id,replace){
+  if(navSkip){ setTimeout(()=>go(view,id,replace),50); return; }
+  const same=view===state.view&&(id===undefined||id===state.unitId);
+  if(view!==state.view){ state.editing=false; LIB.editing=false; LIB.sel.clear(); }
+  state.view=view; if(id!==undefined) state.unitId=id;
+  histSync(!!replace||same); state.anim=true; render();
+}
+function navBack(view,id){
+  const prev=NAV[NAV.length-2];
+  if(prev&&prev.view===view&&(id===undefined||prev.unitId===id)&&!navSkip){ try{ history.back(); return; }catch(e){} }
+  go(view,id);
+}
+window.addEventListener('popstate',e=>{
+  if(navSkip){ navSkip=false; return; }
+  if(SHEETS.length){ SHEETS.pop()(true); return; }
+  const st=e.state;
+  let view='home', id=null;
+  if(st&&st.app){ view=st.view; id=st.unitId; NAV.length=Math.min(NAV.length,st.d+1); }
+  else NAV.length=0;
+  state.unitId=id;
+  const hasUnit=!!unit();
+  if((view==='study'||view==='summary')&&!S) view=hasUnit?'unit':'home';
+  if((view==='spell'||view==='spellsum')&&!SP) view=hasUnit?'unit':'home';
+  if(view==='unit'&&!hasUnit) view='home';
+  flushAll();
+  if(view!==state.view){ state.editing=false; LIB.editing=false; LIB.sel.clear(); }
+  state.view=view; state.anim=true;
+  histSync(true); render();
+});
 function render(){
   if(S && state.view!=='study' && state.view!=='summary') S=null;
   if(SP && state.view!=='spell' && state.view!=='spellsum') SP=null;
@@ -1221,7 +1260,7 @@ function renderImport(){
     const total=r.units.reduce((s,u)=>s+u.words.length,0);
     toast('已匯入 '+r.units.length+' 個單元、'+total+' 字'+(r.skipped?'（略過 '+r.skipped+' 筆格式不完整的資料）':''));
     state.fallbackName='';
-    if(r.units.length===1) go('unit',r.units[0].id); else go('home');
+    if(r.units.length===1) go('unit',r.units[0].id,true); else navBack('home');
   }
   const file=h('input',{type:'file',id:'import-file',accept:'.json,.txt,application/json,text/plain','aria-label':'選擇 JSON 檔案',onchange:async e=>{
     const f=e.target.files&&e.target.files[0]; if(!f) return;
@@ -1234,7 +1273,7 @@ function renderImport(){
     catch(e){ const r=document.createRange(); r.selectNodeContents(promptPre); const s=getSelection(); s.removeAllRanges(); s.addRange(r); toast('請手動複製已選取的文字'); }
   }},ic('copy'),'複製指令');
   root.append(h('div',{class:'page'},
-    h('div',{class:'topnav'},h('button',{class:'iconbtn','aria-label':'返回',onclick:()=>go('home')},ic('back')),h('h1',{text:'匯入單元'})),
+    h('div',{class:'topnav'},h('button',{class:'iconbtn','aria-label':'返回',onclick:()=>navBack('home')},ic('back')),h('h1',{text:'匯入單元'})),
     h('section',{},h('h2',{text:'貼上 AI 產生的 JSON'}),ta),
     err,catSel,
     h('div',{class:'row-actions'},
@@ -1244,7 +1283,7 @@ function renderImport(){
       h('div',{class:'codebox'},promptPre,copyBtn)),
     h('details',{},h('summary',{text:'可接受的欄位'}),
       h('p',{class:'sub',text:'必填：word（英文）、meaning（中文）。選填：pos 詞性、phonetic 音標、example 例句、exampleZh 例句翻譯。也可以一次匯入多個單元：{"units":[{…},{…}]}。'})),
-    h('button',{class:'btn',onclick:async()=>{ const r=parseImport(JSON.stringify(SAMPLE)); await addUnits(r.units); go('unit',r.units[0].id); }},'先試試範例單元')));
+    h('button',{class:'btn',onclick:async()=>{ const r=parseImport(JSON.stringify(SAMPLE)); await addUnits(r.units); go('unit',r.units[0].id,true); }},'先試試範例單元')));
 }
 
 function renderUnit(){
@@ -1280,9 +1319,9 @@ function renderUnit(){
   const resetBtn=h('button',{class:'btn danger'},'重置進度');
   armConfirm(resetBtn,'再按一次確認重置',()=>{ u.status={}; u.spell={}; saveUnit(u,true); toast('已重置進度'); renderUnit(); });
   const delBtn=h('button',{class:'btn danger'},'刪除單元');
-  armConfirm(delBtn,'再按一次確認刪除',()=>{ removeUnit(u.id); toast('已刪除「'+u.name+'」'); go('home'); });
+  armConfirm(delBtn,'再按一次確認刪除',()=>{ removeUnit(u.id); toast('已刪除「'+u.name+'」'); navBack('home'); });
   root.append(h('div',{class:'page'},
-    h('div',{class:'topnav'},h('button',{class:'iconbtn','aria-label':'返回單元列表',onclick:()=>go('home')},ic('back')),h('h1',{text:u.name})),
+    h('div',{class:'topnav'},h('button',{class:'iconbtn','aria-label':'返回單元列表',onclick:()=>navBack('home')},ic('back')),h('h1',{text:u.name})),
     stripe(u),
     h('div',{class:'stats'},
       h('div',{class:'stat u'},h('span',{class:'v',text:c.u}),h('span',{class:'l',text:'待複習'})),
@@ -1338,12 +1377,12 @@ function undo(){
   S.count[e.res]--; if(e.prevAns){ S.answers[e.id]=e.prevAns; S.count[e.prevAns]++; } else delete S.answers[e.id];
   if(e.tracked){ if(e.prevStatus) u.status[e.id]=e.prevStatus; else delete u.status[e.id]; saveUnit(u); }
   S.i=e.i; S.flipped=false;
-  if(state.view==='summary'){ state.view='study'; renderStudy(); } else { sync(true); }
+  if(state.view==='summary'){ state.view='study'; histSync(true); renderStudy(); } else { sync(true); }
 }
 
 let UI={};
 function renderStudy(){
-  const u=unit(); if(!u||!S){ return go('unit'); }
+  const u=unit(); if(!u||!S){ return go('unit',undefined,true); }
   const root=clear();
   const scrub=h('input',{type:'range',class:'scrub',min:'0',max:String(Math.max(0,S.queue.length-1)),value:'0','aria-label':'目前進度',oninput:e=>{ if(S.busy) return; S.i=+e.target.value; S.flipped=false; sync(true); }});
   const posEl=h('span',{class:'pos'});
@@ -1366,7 +1405,7 @@ function renderStudy(){
   const yesBtn=h('button',{class:'ans good','aria-label':'會了',onclick:()=>commit('k')},ic('check'),'會了');
   UI={card,front,back,scrub,posEl,badEl,goodEl,undoBtn,tintGood,tintBad,shuf};
   root.append(h('div',{class:'study'},
-    h('div',{class:'topbar'},h('button',{class:'iconbtn','aria-label':'結束複習',onclick:()=>{ flushAll(); go('unit'); }},ic('back')),scrub,posEl,badEl,goodEl),
+    h('div',{class:'topbar'},h('button',{class:'iconbtn','aria-label':'結束複習',onclick:()=>{ flushAll(); navBack('unit'); }},ic('back')),scrub,posEl,badEl,goodEl),
     h('div',{class:'stage'},card),
     h('div',{class:'swipehint','aria-hidden':'true'},h('span',{text:'← 往左滑：會'}),h('span',{text:'往右滑：不會 →'})),
     h('div',{class:'bar'},undoBtn,h('div',{class:'answer'},noBtn,yesBtn),h('div'))));
@@ -1440,7 +1479,7 @@ function commit(res){
   c.style.transform=`translateX(${dist}px) rotate(${dir*14}deg)`; c.style.opacity='0';
   setTimeout(()=>{
     answer(res); S.busy=false;
-    if(S.i>=S.queue.length){ flushAll(); state.view='summary'; renderSummary(); return; }
+    if(S.i>=S.queue.length){ flushAll(); state.view='summary'; histSync(true); renderSummary(); return; }
     resetCardStyle(); sync(true);
   },ms);
 }
@@ -1506,7 +1545,7 @@ function checkSpell(ans,giveUp){
 function nextSpell(){
   if(!SP||SP.phase!=='done') return;
   SP.i++; SP.phase='ask';
-  if(SP.i>=SP.queue.length){ flushAll(); state.view='spellsum'; renderSpellSummary(); } else renderSpell();
+  if(SP.i>=SP.queue.length){ flushAll(); state.view='spellsum'; histSync(true); renderSpellSummary(); } else renderSpell();
 }
 function diffEl(ans,word){
   const t=Array.from(word.split('/')[0].trim()), a=Array.from(ans), p=h('p',{class:'diff'},'你的答案 ');
@@ -1515,7 +1554,7 @@ function diffEl(ans,word){
   return p;
 }
 function renderSpell(){
-  const u=unit(); if(!u||!SP){ return go('unit'); }
+  const u=unit(); if(!u||!SP){ return go('unit',undefined,true); }
   const root=clear(), id=SP.queue[SP.i], w=u.words[id], total=SP.queue.length, done=SP.phase==='done', r=SP.res[id];
   const meterFill=h('i'); meterFill.style.width=((SP.i+(done?1:0))/total*100)+'%';
   const badEl=h('span',{class:'pill bad','aria-label':'拼錯'},ic('x'),h('span',{text:SP.wrong}));
@@ -1543,7 +1582,7 @@ function renderSpell(){
   }
   face.append(h('div',{class:'tools'},spk));
   root.append(h('div',{class:'study'},
-    h('div',{class:'topbar'},h('button',{class:'iconbtn','aria-label':'結束拼字練習',onclick:()=>{ flushAll(); go('unit'); }},ic('back')),
+    h('div',{class:'topbar'},h('button',{class:'iconbtn','aria-label':'結束拼字練習',onclick:()=>{ flushAll(); navBack('unit'); }},ic('back')),
       h('div',{class:'meter',role:'progressbar','aria-valuemin':'0','aria-valuemax':String(total),'aria-valuenow':String(SP.i)},meterFill),
       h('span',{class:'pos',text:(SP.i+1)+'/'+total}),badEl,goodEl),
     h('div',{class:'stage'},h('div',{class:'scard'},face)),
@@ -1557,7 +1596,7 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Enter'||e.key===' '||e.key==='ArrowRight'){ e.preventDefault(); nextSpell(); }
 });
 function renderSpellSummary(){
-  const u=unit(); if(!u||!SP) return go('unit');
+  const u=unit(); if(!u||!SP) return go('unit',undefined,true);
   const root=clear(), wrongIds=SP.queue.filter(id=>SP.res[id]&&!SP.res[id].ok), sc=scount(u);
   root.append(h('div',{class:'summary'},
     h('div',{},h('h1',{text:'拼字練習完成'}),h('p',{class:'sub',text:u.name})),
@@ -1570,7 +1609,7 @@ function renderSpellSummary(){
     h('p',{class:'sub',text:'這個單元：拼對 '+sc.k+' · 待加強 '+sc.u+' · 未練習 '+sc.n}),
     wrongIds.length?h('button',{class:'btn primary block',onclick:()=>startSpell('retry',wrongIds.slice())},'再練拼錯的 '+wrongIds.length+' 字'):null,
     h('button',{class:'btn block',onclick:()=>startSpell('all')},'重新開始（全部）'),
-    h('button',{class:'btn block',onclick:()=>go('unit')},'回到單元')));
+    h('button',{class:'btn block',onclick:()=>navBack('unit')},'回到單元')));
 }
 function renderSummary(){
   const u=unit(); const root=clear();
@@ -1584,13 +1623,13 @@ function renderSummary(){
     stripe(u),legend(c),
     unknownIds.length?h('button',{class:'btn primary block',onclick:()=>startStudy('unknown',unknownIds.slice().sort((a,b)=>a-b))},'再複習不會的 '+unknownIds.length+' 字'):null,
     h('button',{class:'btn block',onclick:()=>startStudy('all')},'重新開始（全部）'),
-    h('button',{class:'btn block',onclick:()=>go('unit')},'回到單元'),
+    h('button',{class:'btn block',onclick:()=>navBack('unit')},'回到單元'),
     h('button',{class:'btn block',onclick:undo},ic('undo'),'復原最後一張')));
 }
 
 /* ---------- boot ---------- */
 render();
-initStorage().then(()=>{ state.view='home'; state.anim=true; render(); checkNotices(); });
+initStorage().then(()=>{ state.view='home'; state.anim=true; histSync(true); render(); checkNotices(); });
 })();
 </script>
 </body>

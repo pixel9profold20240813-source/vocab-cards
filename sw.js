@@ -4,7 +4,7 @@
  * - Firebase 程式庫與 Google 字體：快取起來，離線時也能載入。
  * - Firestore、登入、其他網域：完全不攔截。
  * 改了 sw.js 或預先快取清單時，請把 VER 加一。 */
-const VER = 'v3';
+const VER = 'v4';
 const CORE = 'vocab-core-' + VER;
 const RUNTIME = 'vocab-rt-' + VER;
 const INDEX = new URL('./index.html', self.registration.scope).href;
