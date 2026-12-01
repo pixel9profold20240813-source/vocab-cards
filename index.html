@@ -148,6 +148,8 @@ details summary{cursor:pointer;color:var(--soft);padding-block:6px}
 .tabs button{border:1px solid var(--line);background:transparent;border-radius:999px;min-height:36px;padding:0 14px;font-size:13.5px;color:var(--soft);font-variant-numeric:tabular-nums}
 .tabs button[aria-pressed="true"]{background:var(--ink);color:var(--on-ink);border-color:transparent}
 .words{background:var(--surface);border-radius:16px;overflow:hidden}
+.lhead{padding:8px 16px 4px;background:var(--surface-2);border-top:1px solid var(--line);font-family:var(--font-display);font-weight:700;font-size:13px;letter-spacing:.08em;color:var(--muted)}
+.selbox{width:22px;height:22px;accent-color:var(--ink);flex:none;margin:0 4px}
 .wrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) auto;gap:12px;align-items:center;padding:12px 16px;border-top:1px solid var(--line)}
 .wrow:first-child{border-top:0}
 .wrow .w{font-family:var(--font-display);font-weight:500;font-size:16px;overflow-wrap:anywhere}
@@ -586,6 +588,7 @@ function catsView(o){
   const L=o.L, wrap=h('div',{class:'cats'+(o.editing?' edit':'')});
   const editRow=id=>{ const it=o.items.get(id);
     return h('div',{class:'drow','data-id':id},
+      o.sel?h('input',{type:'checkbox',class:'selbox','aria-label':'選取「'+it.name+'」',checked:o.sel.has(id),onchange:e=>{ if(e.target.checked) o.sel.add(id); else o.sel.delete(id); if(o.onSelect) o.onSelect(); }}):null,
       h('button',{class:'iconbtn grip ugrip','aria-label':'拖曳排序「'+it.name+'」（也可按上下鍵）'},ic('grip')),
       h('span',{class:'nm',text:it.name}),h('span',{class:'n',text:it.n+' 字'}),
       h('button',{class:'iconbtn','aria-label':'移動「'+it.name+'」到類別',onclick:()=>moveSheet(L,[id],o.onChange)},ic('folder'))); };
@@ -663,7 +666,7 @@ function stagger(){
 }
 
 /* ---------- state ---------- */
-const state={editing:false,importCat:'',anim:false,units:[],view:'loading',unitId:null,storage:'loading',front:'en',filter:'all',fallbackName:''};
+const state={editing:false,importCat:'',anim:false,units:[],view:'loading',unitId:null,storage:'loading',front:'en',sort:'orig',filter:'all',fallbackName:''};
 const LS_KEY='vocab-cards-units-v1', LS_PREF='vocab-cards-prefs-v1';
 const unit=()=>state.units.find(u=>u.id===state.unitId);
 function counts(u){ let k=0,b=0; for(let i=0;i<u.words.length;i++){ const s=u.status[i]; if(s==='k')k++; else if(s==='u')b++; } return {k,u:b,n:u.words.length-k-b,total:u.words.length}; }
@@ -672,8 +675,8 @@ function counts(u){ let k=0,b=0; for(let i=0;i<u.words.length;i++){ const s=u.st
 let dbc=null;
 function lsLoad(){ try{ const v=JSON.parse(localStorage.getItem(LS_KEY)||'[]'); return Array.isArray(v)?v:[]; }catch(e){ return []; } }
 function lsSave(){ try{ localStorage.setItem(LS_KEY,JSON.stringify(state.units)); if(state.storage==='memory') state.storage='local'; }catch(e){ state.storage='memory'; } }
-function loadPrefs(){ try{ const p=JSON.parse(localStorage.getItem(LS_PREF)||'{}'); if(p.front==='zh'||p.front==='en') state.front=p.front; }catch(e){} }
-function savePrefs(){ try{ localStorage.setItem(LS_PREF,JSON.stringify({front:state.front})); }catch(e){} }
+function loadPrefs(){ try{ const p=JSON.parse(localStorage.getItem(LS_PREF)||'{}'); if(p.front==='zh'||p.front==='en') state.front=p.front; if(p.sort==='az'||p.sort==='za'||p.sort==='orig') state.sort=p.sort; }catch(e){} }
+function savePrefs(){ try{ localStorage.setItem(LS_PREF,JSON.stringify({front:state.front,sort:state.sort})); }catch(e){} }
 let FB=null;
 const isFB=()=>!!(FB&&state.storage==='firebase'&&FB.user());
 const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),ms))]);
@@ -792,7 +795,7 @@ function installBanner(){
 /* ---------- public library ---------- */
 const ADMIN_EMAIL='pixel9profold20240813@gmail.com';
 const isAdmin=()=>{ const u=FB&&FB.user(); return !!(u&&u.email&&u.email.toLowerCase()===ADMIN_EMAIL); };
-const LIB={items:null,err:'',meta:null,editing:false,dest:''};
+const LIB={items:null,err:'',meta:null,editing:false,dest:'',sel:new Set()};
 async function loadLibrary(){
   LIB.err='';
   try{
@@ -877,9 +880,10 @@ function renderLibrary(){
     }
     toolsHost.style.display='';
     toolsHost.append(h('h2',{text:'單字庫單元'}),h('div',{class:'head-actions'},
+      LIB.editing?h('button',{class:'btn sm',disabled:!LIB.sel.size,onclick:()=>moveSheet(libLayout(),Array.from(LIB.sel),()=>{ LIB.sel.clear(); saveMeta(); paintTools(); keepRender(paintList); })},ic('folder'),'移動所選'+(LIB.sel.size?'（'+LIB.sel.size+'）':'')):null,
       LIB.editing?h('button',{class:'btn sm',onclick:()=>catSheet(libLayout(),null,()=>{ saveMeta(); paintList(); })},ic('plus'),'新增類別'):null,
       LIB.editing?null:h('button',{class:'btn sm',onclick:()=>pushSheet(paintList)},ic('bell'),'發送更新推播'),
-      h('button',{class:'btn sm',onclick:()=>{ LIB.editing=!LIB.editing; paintTools(); keepRender(paintList); }},ic('sort'),LIB.editing?'完成':'整理')));
+      h('button',{class:'btn sm',onclick:()=>{ LIB.editing=!LIB.editing; LIB.sel.clear(); paintTools(); keepRender(paintList); }},ic('sort'),LIB.editing?'完成':'整理')));
   }
   function libItem(l){
     const added=state.units.some(u=>u.srcLib===l.id);
@@ -910,7 +914,7 @@ function renderLibrary(){
     if(!LIB.items.length){ listHost.append(h('div',{class:'empty'},h('h2',{text:'單字庫還是空的'}),h('p',{text:isAdmin()?'用上方的表單新增第一個公開單元。':'管理員新增單元後，會出現在這裡。'}))); return; }
     const L=libLayout(), editing=isAdmin()&&LIB.editing;
     const items=new Map(LIB.items.map(l=>[l.id,{name:l.name,n:l.words.length,l}]));
-    listHost.append(catsView({L,items,editing,item:id=>libItem(items.get(id).l),onSort:saveMeta,onChange:()=>{ saveMeta(); keepRender(paintList); }}));
+    listHost.append(catsView({L,items,editing,sel:editing?LIB.sel:null,onSelect:paintTools,item:id=>libItem(items.get(id).l),onSort:saveMeta,onChange:()=>{ saveMeta(); keepRender(paintList); }}));
     fillPubCat();
   }
   async function refresh(){ LIB.items=null; LIB.err=''; paintList(); await loadLibrary(); if(state.view==='library'){ paintTools(); paintList(); } }
@@ -1141,7 +1145,7 @@ const AI_PROMPT=`請把我提供的課本（或文件）內容整理成單字表
 /* ---------- navigation ---------- */
 const app=()=>document.getElementById('app');
 function clear(){ const a=app(); a.textContent=''; window.scrollTo(0,0); return a; }
-function go(view,id){ if(view!==state.view){ state.editing=false; LIB.editing=false; } state.view=view; if(id!==undefined) state.unitId=id; state.anim=true; render(); }
+function go(view,id){ if(view!==state.view){ state.editing=false; LIB.editing=false; LIB.sel.clear(); } state.view=view; if(id!==undefined) state.unitId=id; state.anim=true; render(); }
 function render(){
   if(S && state.view!=='study' && state.view!=='summary') S=null;
   if(SP && state.view!=='spell' && state.view!=='spellsum') SP=null;
@@ -1254,8 +1258,11 @@ function renderUnit(){
     FILTERS.forEach(([k,l,n])=>tabsHost.append(h('button',{'aria-pressed':String(state.filter===k),onclick:()=>{ state.filter=k; fill(); }},l+' '+n)));
     listHost.textContent='';
     let shown=0;
-    u.words.forEach((w,i)=>{
+    let lastL='';
+    orderIdx(u,u.words.map((_,i)=>i)).forEach(i=>{
+      const w=u.words[i];
       const s=u.status[i]||'n'; if(state.filter!=='all'&&state.filter!==s) return; shown++;
+      if(state.sort!=='orig'){ const k=wkey(w).charAt(0).toUpperCase()||'#'; if(k!==lastL){ lastL=k; listHost.append(h('div',{class:'lhead',text:k})); } }
       const sub=[w.pos,w.phonetic].filter(Boolean).join('  ');
       listHost.append(h('div',{class:'wrow'},
         h('div',{class:'w'},w.word,sub?h('small',{text:sub}):null),
@@ -1267,6 +1274,9 @@ function renderUnit(){
   const frontSeg=h('div',{class:'seg',role:'group','aria-label':'字卡正面'});
   const frontBtns=[['en','英文'],['zh','中文']].map(([k,l])=>h('button',{'aria-pressed':String(state.front===k),onclick:()=>{ state.front=k; savePrefs(); frontBtns.forEach((b,j)=>b.setAttribute('aria-pressed',String(['en','zh'][j]===k))); }},l));
   frontSeg.append(...frontBtns);
+  const sortSeg=h('div',{class:'seg',role:'group','aria-label':'單字排序'});
+  const sortBtns=SORTS.map(([k,l])=>h('button',{'aria-pressed':String(state.sort===k),onclick:()=>{ state.sort=k; savePrefs(); sortBtns.forEach((b,j)=>b.setAttribute('aria-pressed',String(SORTS[j][0]===k))); fill(); }},l));
+  sortSeg.append(...sortBtns);
   const resetBtn=h('button',{class:'btn danger'},'重置進度');
   armConfirm(resetBtn,'再按一次確認重置',()=>{ u.status={}; u.spell={}; saveUnit(u,true); toast('已重置進度'); renderUnit(); });
   const delBtn=h('button',{class:'btn danger'},'刪除單元');
@@ -1286,6 +1296,7 @@ function renderUnit(){
       h('button',{class:'btn',onclick:()=>startSpell('all')},'拼字練習 · 全部 '+c.total),
       h('button',{class:'btn',disabled:sc.u===0,onclick:()=>startSpell('wrong')},'拼字待加強 · '+sc.u)),
     h('div',{class:'opt'},h('span',{text:'字卡正面顯示'}),frontSeg),
+    h('div',{class:'opt'},h('span',{text:'單字排序（列表與複習順序）'}),sortSeg),
     h('section',{},tabsHost,h('div',{style:'height:10px'}),listHost),
     h('button',{class:'btn block',onclick:()=>moveSheet(LAY,[u.id],()=>{ saveLayout(); keepRender(renderUnit); })},ic('folder'),'分類：'+((LAY.cats.find(c=>c.ids.includes(u.id))||{}).name||'未分類')),
     h('div',{class:'row-actions'},resetBtn,delBtn)));
@@ -1296,10 +1307,18 @@ function renderUnit(){
 let S=null;
 function startStudy(mode,idsOverride){
   const u=unit(); if(!u) return;
-  let ids=idsOverride||u.words.map((_,i)=>i).filter(i=>mode==='all'||u.status[i]==='u');
+  let ids=idsOverride||orderIdx(u,u.words.map((_,i)=>i).filter(i=>mode==='all'||u.status[i]==='u'));
   if(!ids.length){ toast('沒有可複習的單字'); return; }
   S={queue:ids.slice(),i:0,count:{k:0,u:0},answers:{},history:[],track:true,flipped:false,shuffled:false,busy:false};
   go('study');
+}
+const SORTS=[['orig','原始順序'],['az','A→Z'],['za','Z→A']];
+const wkey=w=>String((w&&w.word)||'').toLowerCase().replace(/^[^a-z0-9]+/,'');
+function orderIdx(u,ids){
+  const a=ids.slice();
+  if(state.sort==='orig') return a.sort((x,y)=>x-y);
+  const d=state.sort==='za'?-1:1;
+  return a.sort((x,y)=>d*wkey(u.words[x]).localeCompare(wkey(u.words[y]),'en')||x-y);
 }
 function shuffleArr(a){ for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
 function speak(text){
@@ -1335,7 +1354,7 @@ function renderStudy(){
   const shuf=h('button',{class:'iconbtn','aria-label':'隨機排序剩下的字卡','aria-pressed':'false',onpointerdown:e=>e.stopPropagation(),onclick:e=>{
     e.stopPropagation(); S.shuffled=!S.shuffled;
     const done=S.queue.slice(0,S.i+1), rest=S.queue.slice(S.i+1);
-    S.queue=done.concat(S.shuffled?shuffleArr(rest):rest.sort((a,b)=>a-b));
+    S.queue=done.concat(S.shuffled?shuffleArr(rest):orderIdx(u,rest));
     shuf.setAttribute('aria-pressed',String(S.shuffled)); toast(S.shuffled?'已隨機排序剩下的字卡':'已恢復原本順序');
   }},ic('shuffle'));
   const spk=h('button',{class:'iconbtn','aria-label':'播放發音',onpointerdown:e=>e.stopPropagation(),onclick:e=>{ e.stopPropagation(); speak(u.words[S.queue[S.i]].word); }},ic('speaker'));
@@ -1471,7 +1490,7 @@ function cloze(w){ if(!w.example) return null; try{ const re=new RegExp(esc(w.wo
 function startSpell(mode,ids){
   const u=unit(); if(!u) return;
   u.spell=u.spell||{};
-  const q=ids||u.words.map((_,i)=>i).filter(i=>mode==='all'||u.spell[i]==='u');
+  const q=ids||orderIdx(u,u.words.map((_,i)=>i).filter(i=>mode==='all'||u.spell[i]==='u'));
   if(!q.length){ toast('沒有可練習的單字'); return; }
   SP={queue:q.slice(),i:0,right:0,wrong:0,res:{},phase:'ask',shuffled:false};
   go('spell');
